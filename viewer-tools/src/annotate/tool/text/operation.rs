@@ -224,6 +224,14 @@ impl ToolOperation for TextOperation {
         Box::new(self.clone())
     }
 
+    /// Spans carry their own color, which otherwise overrides `color`.
+    fn set_color(&mut self, color: Color) {
+        self.color = color;
+        for span in &mut self.spans {
+            span.color = None;
+        }
+    }
+
     fn transform_scale(&mut self, factor: f32) {
         self.position.x *= factor;
         self.position.y *= factor;
