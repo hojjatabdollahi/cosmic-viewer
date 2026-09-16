@@ -11,6 +11,9 @@ pub mod text;
 
 pub use text::{FONT_SIZE_LABELS, FONT_SIZE_PRESETS_PT, pt_to_px};
 
+/// Stroke widths offered for the pen, highlighter and shapes, in pixels.
+pub const STROKE_PRESETS_PX: [f32; 9] = [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 24.0, 32.0];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AnnotateTool {
     #[default]
