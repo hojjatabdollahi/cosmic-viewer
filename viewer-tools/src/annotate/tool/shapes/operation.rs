@@ -230,3 +230,25 @@ impl ToolOperation for ShapeOperation {
         self.width = stroke;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, RgbaImage};
+
+    #[test]
+    fn block_fills_its_rectangle() {
+        let mut image = DynamicImage::ImageRgba8(RgbaImage::new(20, 20));
+        ShapeOperation::new(
+            ShapeKind::Block,
+            Point::new(5.0, 5.0),
+            Point::new(15.0, 15.0),
+            Color::WHITE,
+            2.0,
+        )
+        .apply(&mut image);
+        let rgba = image.as_rgba8().unwrap();
+        assert_eq!(rgba.get_pixel(10, 10).0[3], 255, "inside is painted");
+        assert_eq!(rgba.get_pixel(2, 2).0[3], 0, "outside is untouched");
+    }
+}
