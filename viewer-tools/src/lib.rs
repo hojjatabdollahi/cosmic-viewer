@@ -90,6 +90,12 @@ impl SampleSource<'_> {
     }
 }
 
+/// The theme's accent color, which marks a selected operation.
+#[must_use]
+pub fn accent_color() -> Color {
+    cosmic::theme::active().cosmic().accent_color().into()
+}
+
 /// Rasterize `ops` onto `image`, which covers `region` of operation space at
 /// `scale` image pixels per operation unit.
 ///
