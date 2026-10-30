@@ -6,9 +6,8 @@ use crate::{
 };
 use cosmic::{
     Renderer,
-    iced::advanced::image::{FilterMethod, Handle, Image},
     iced::widget::canvas::{Frame, Path, Stroke},
-    iced::{Color, Point, Radians, Rectangle, Size},
+    iced::{Color, Point, Rectangle, Size},
 };
 use image::{DynamicImage, RgbaImage};
 use std::any::Any;
@@ -166,18 +165,6 @@ fn bilinear(image: &RgbaImage, x: f32, y: f32) -> image::Rgba<u8> {
     image::Rgba(out)
 }
 
-/// Side of the tiles a loupe is drawn in, so each stays well under the 2 MiB
-const TILE: u32 = 512;
-
-/// `(x, y, width, height)` of the tiles covering a `w` by `h` image.
-fn tiles(w: u32, h: u32) -> impl Iterator<Item = (u32, u32, u32, u32)> {
-    (0..h).step_by(TILE as usize).flat_map(move |y| {
-        (0..w)
-            .step_by(TILE as usize)
-            .map(move |x| (x, y, TILE.min(w - x), TILE.min(h - y)))
-    })
-}
-
 impl ToolOperation for MagnifierOperation {
     fn clone_boxed(&self) -> Box<dyn ToolOperation> {
         Box::new(self.clone())
@@ -187,8 +174,6 @@ impl ToolOperation for MagnifierOperation {
         self.draw_ring(frame, scale, selected);
     }
 
-    // reason: tile offsets are a few thousand at most, exact in f32.
-    #[allow(clippy::cast_precision_loss)]
     fn draw_sampled(
         &self,
         frame: &mut Frame<Renderer>,
@@ -198,30 +183,8 @@ impl ToolOperation for MagnifierOperation {
         source: Option<&SampleSource<'_>>,
     ) {
         if let Some((pixels, bounds)) = source.and_then(|source| self.loupe(source)) {
-            let (w, h) = pixels.dimensions();
-            // Operation units per loupe pixel.
-            let unit = bounds.width / w as f32;
-            for (x, y, tw, th) in tiles(w, h) {
-                let tile = image::imageops::crop_imm(&pixels, x, y, tw, th).to_image();
-                frame.draw_image(
-                    Rectangle::new(
-                        Point::new(
-                            (x as f32).mul_add(unit, bounds.x),
-                            (y as f32).mul_add(unit, bounds.y),
-                        ),
-                        Size::new(tw as f32 * unit, th as f32 * unit),
-                    ),
-                    Image {
-                        handle: Handle::from_rgba(tw, th, tile.into_raw()),
-                        // Drawn pixel for pixel, so nothing bleeds across tile edges.
-                        filter_method: FilterMethod::Nearest,
-                        rotation: Radians(0.0),
-                        // The disc is already cut out of the pixels.
-                        border_radius: 0.0.into(),
-                        opacity: 1.0,
-                        snap: false,
-                    },
-                );
+            for (image, bounds) in crate::tiled_images(&pixels, bounds) {
+                frame.draw_image(bounds, image);
             }
         }
         self.draw_ring(frame, scale, selected);

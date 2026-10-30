@@ -3,10 +3,11 @@
 use crate::{
     ToolOperation,
     annotate::tool::text::{
-        BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextBackdrop, TextSpan, build_buffer_line,
-        color_channel_u8, draw_buffer, group_spans,
+        BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextBackdrop, TextSpan, backdrop_radius,
+        build_buffer_line, color_channel_u8, content_height, draw_backdrop, draw_buffer,
+        group_spans,
         preview::{TextEditState, TextPreview},
-        rotated_footprint, span_attrs,
+        rotated_footprint, span_attrs, vertical_inset,
     },
     rotate::RotateDirection,
 };
@@ -18,7 +19,7 @@ use cosmic::{
         alignment::Horizontal,
         widget::canvas::Frame,
     },
-    widget::canvas::{Path, Stroke},
+    widget::canvas::Stroke,
 };
 use image::{DynamicImage, Rgba, RgbaImage, imageops};
 use std::any::Any;
@@ -39,6 +40,7 @@ pub struct TextOperation {
     pub rotation_steps: u8,
     pub placeholder: String,
     pub backdrop: TextBackdrop,
+    pub border_width: f32,
 }
 
 impl TextOperation {
@@ -165,7 +167,7 @@ impl ToolOperation for TextOperation {
         self.bounding_box.width *= factor;
         self.bounding_box.height *= factor;
         self.font_size *= factor;
-        self.backdrop.radius *= factor;
+        self.border_width *= factor;
         for span in &mut self.spans {
             if let Some(size) = span.font_size.as_mut() {
                 *size *= factor;
@@ -188,7 +190,8 @@ impl ToolOperation for TextOperation {
         let space_xxxs = theme.cosmic().space_xxxs() as f32;
         let origin = Point::new(
             center.x - reading.width / 2.0 + TEXT_INSET + space_xxxs,
-            center.y - reading.height / 2.0 + space_xxxs,
+            center.y - reading.height / 2.0
+                + vertical_inset(reading.height, content_height(&buffer), space_xxxs),
         );
 
         let steps = self.rotation_steps % 4;
@@ -199,19 +202,18 @@ impl ToolOperation for TextOperation {
             frame.translate(Vector::new(-center.x, -center.y));
         }
 
-        if let Some(fill) = self.backdrop.fill() {
-            frame.fill(
-                &Path::rounded_rectangle(
-                    Point::new(
-                        center.x - reading.width / 2.0,
-                        center.y - reading.height / 2.0,
-                    ),
-                    reading,
-                    self.backdrop.radius.into(),
-                ),
-                fill,
-            );
-        }
+        let box_at = Point::new(
+            center.x - reading.width / 2.0,
+            center.y - reading.height / 2.0,
+        );
+        draw_backdrop(
+            frame,
+            Rectangle::new(box_at, reading),
+            self.backdrop,
+            self.color,
+            self.font_size,
+            self.border_width,
+        );
 
         if selected {
             let border_w = BORDER_WIDTH;
@@ -283,7 +285,9 @@ impl ToolOperation for TextOperation {
         let mut layer = RgbaImage::new(layer_w, layer_h);
         let layer_bounds = (layer_w as i32, layer_h as i32);
         if let Some(fill) = self.backdrop.fill() {
-            fill_rounded_rect(&mut layer, self.backdrop.radius, fill);
+            let radius = backdrop_radius(img_font);
+            fill_rounded_rect(&mut layer, radius, fill);
+            stroke_rounded_rect(&mut layer, radius, self.border_width, self.color);
         }
 
         let fallback_color = cosmic_text::Color::rgba(
@@ -294,7 +298,10 @@ impl ToolOperation for TextOperation {
         );
 
         let mut swash_cache = cosmic_text::SwashCache::new();
-        let origin = Point::new(TEXT_INSET + space_xxxs, space_xxxs);
+        let origin = Point::new(
+            TEXT_INSET + space_xxxs,
+            vertical_inset(reading.height, content_height(&buffer), space_xxxs),
+        );
         for run in buffer.layout_runs() {
             let line = &buffer.lines[run.line_i];
             let attrs_list = line.attrs_list();
@@ -476,12 +483,33 @@ fn draw_run_underlines(
     }
 }
 
-fn rounded_rect_coverage(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+fn rounded_rect_distance(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
     let corner = radius.min(w / 2.0).min(h / 2.0);
     let dx = (x + 0.5 - w / 2.0).abs() - (w / 2.0 - corner);
     let dy = (y + 0.5 - h / 2.0).abs() - (h / 2.0 - corner);
-    let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - corner;
-    (0.5 - outside).clamp(0.0, 1.0)
+    dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - corner
+}
+
+fn rounded_rect_coverage(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    (0.5 - rounded_rect_distance(x, y, w, h, radius)).clamp(0.0, 1.0)
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn stroke_rounded_rect(layer: &mut RgbaImage, radius: f32, width: f32, color: Color) {
+    let (w, h) = (layer.width() as f32, layer.height() as f32);
+    let (cr, cg, cb) = (
+        color_channel_u8(color.r),
+        color_channel_u8(color.g),
+        color_channel_u8(color.b),
+    );
+    for (x, y, pixel) in layer.enumerate_pixels_mut() {
+        let d = rounded_rect_distance(x as f32, y as f32, w, h, radius);
+        // Inside the edge, but not inside the edge `width` further in.
+        let coverage = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - width).clamp(0.0, 1.0);
+        if coverage > 0.0 {
+            *pixel = blend_over(*pixel, cr, cg, cb, color.a * coverage);
+        }
+    }
 }
 
 #[allow(clippy::cast_precision_loss)]

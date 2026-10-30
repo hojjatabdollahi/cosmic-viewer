@@ -16,6 +16,8 @@ use std::sync::Mutex;
 static INTERNED: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
 pub const TEXT_INSET: f32 = 6.0;
 
+pub const BACKDROP_BORDER: f32 = 1.0;
+
 /// Convert between an upright (reading-oriented) box and its axis-aligned image-space footprint
 /// for `steps` clockwise quarter-turns. A 90°/270° turn swaps width/height about the box center;
 /// 0°/180° leave the footprint unchanged. The mapping is its own inverse (two swaps cancel), so it
@@ -201,44 +203,68 @@ impl Default for TextFormat {
             bold: false,
             italic: false,
             underline: false,
-            alignment: Horizontal::Left,
+            alignment: Horizontal::Center,
             backdrop: TextBackdrop::default(),
         }
     }
 }
 
-/// A rounded fill behind a label
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextBackdrop {
-    pub enabled: bool,
-    /// Its alpha is ignored, `opacity` is the alpha.
-    pub color: Color,
-    pub opacity: f32,
-    pub radius: f32,
-}
-
-impl Default for TextBackdrop {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            color: Color::BLACK,
-            opacity: 0.7,
-            radius: 8.0,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextBackdrop {
+    None,
+    White,
+    #[default]
+    Black,
 }
 
 impl TextBackdrop {
+    pub const ALL: [Self; 3] = [Self::None, Self::White, Self::Black];
+
     #[must_use]
     pub const fn fill(self) -> Option<Color> {
-        if !self.enabled {
-            return None;
-        }
-        Some(Color {
-            a: self.opacity,
-            ..self.color
-        })
+        let base = match self {
+            Self::None => return None,
+            Self::White => Color::WHITE,
+            Self::Black => Color::BLACK,
+        };
+        Some(Color { a: 0.7, ..base })
     }
+}
+
+#[must_use]
+pub fn backdrop_radius(font_size: f32) -> f32 {
+    font_size * 0.25
+}
+
+#[must_use]
+pub fn vertical_inset(height: f32, content_h: f32, inset: f32) -> f32 {
+    inset + ((height - 2.0 * inset - content_h) / 2.0).max(0.0)
+}
+
+pub fn draw_backdrop(
+    frame: &mut Frame<Renderer>,
+    rect: Rectangle,
+    backdrop: TextBackdrop,
+    color: Color,
+    font_size: f32,
+    w: f32,
+) {
+    let Some(fill) = backdrop.fill() else {
+        return;
+    };
+    let radius = backdrop_radius(font_size);
+    frame.fill(
+        &Path::rounded_rectangle(rect.position(), rect.size(), radius.into()),
+        fill,
+    );
+    frame.stroke(
+        &Path::rounded_rectangle(
+            Point::new(rect.x + w / 2.0, rect.y + w / 2.0),
+            Size::new((rect.width - w).max(0.0), (rect.height - w).max(0.0)),
+            (radius - w / 2.0).max(0.0).into(),
+        ),
+        Stroke::default().with_color(color).with_width(w),
+    );
 }
 
 impl TextFormat {

@@ -16,7 +16,6 @@ pub use tool::{
     shapes::{ShapeKind, ShapeOperation, ShapePreview},
     text::{
         KeyOutcome, TextBackdrop, TextDragHandle, TextFormat, TextOperation, TextPreview,
-        TextStyle,
-        font_families,
+        TextStyle, font_families,
     },
 };

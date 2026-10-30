@@ -4,11 +4,13 @@ use super::{
     DEFAULT_BOX_WIDTH, DRAG_THRESHOLD, KeyOutcome, LINE_HEIGHT_FACTOR, MIN_BOX_HEIGHT,
     MIN_BOX_WIDTH, TextDragHandle, TextFormat, TextOperation, TextSpan, TextStyle,
     build_buffer_line, color_channel_u8, content_height, ct_align, draw_buffer, encode_align,
-    group_spans, intern_str, rotated_footprint, snap_font_size, span_attrs,
+    group_spans, intern_str, rotated_footprint, span_attrs,
 };
 use crate::{
     ToolOperation,
-    annotate::tool::text::{TEXT_INSET, TextBackdrop},
+    annotate::tool::text::{
+        BACKDROP_BORDER, TEXT_INSET, TextBackdrop, draw_backdrop, vertical_inset,
+    },
 };
 use cosmic::{
     Renderer,
@@ -89,7 +91,7 @@ impl TextPreview {
             italic,
             underline,
             alignment,
-            backdrop: TextBackdrop::default(),
+            backdrop: TextBackdrop::None,
             placeholder,
             state: TextEditState::Placing,
             bounding_box: Rectangle::new(Point::ORIGIN, Size::ZERO),
@@ -288,6 +290,20 @@ impl TextPreview {
         self.rotation_steps % 4
     }
 
+    /// Where the text starts in the box: inset from the left, and centered
+    /// vertically when the box is taller than the content.
+    fn text_origin(&self) -> Point {
+        let space_xxxs = f32::from(cosmic::theme::active().cosmic().space_xxxs());
+        let content_h = self
+            .editor
+            .as_ref()
+            .map_or(0.0, |editor| editor.with_buffer(content_height));
+        Point::new(
+            self.bounding_box.x + space_xxxs + TEXT_INSET,
+            self.bounding_box.y + vertical_inset(self.bounding_box.height, content_h, space_xxxs),
+        )
+    }
+
     /// Inverse-rotate an image-space point into the upright (reading) box frame about `center`.
     /// Editing happens in the upright box, but the render is rotated, so input on the rotated
     /// text must be un-rotated to line up with the upright hit-testing/cursor logic.
@@ -332,6 +348,12 @@ impl TextPreview {
             None,
         );
         buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph);
+        // The empty first line takes the format's alignment; lines made by
+        // Enter inherit it from the line they split from.
+        let align = ct_align(self.alignment);
+        for line in &mut buffer.lines {
+            line.set_align(Some(align));
+        }
         self.editor = Some(cosmic_text::Editor::new(buffer));
     }
 
@@ -630,11 +652,10 @@ impl TextPreview {
 
     fn sync_height(&mut self) {
         if let Some(editor) = &mut self.editor {
-            let min_h = self.font_size * LINE_HEIGHT_FACTOR;
             let theme = cosmic::theme::active();
             let space_xxxs = 2. * theme.cosmic().space_xxxs() as f32;
             let content_h: f32 = editor.with_buffer(content_height) + space_xxxs;
-            self.bounding_box.height = content_h.max(min_h);
+            self.bounding_box.height = self.bounding_box.height.max(content_h);
             editor.with_buffer_mut(|buf| {
                 buf.set_size(
                     Some(TEXT_INSET.mul_add(-2.0, self.bounding_box.width - space_xxxs)),
@@ -656,12 +677,11 @@ impl TextPreview {
             editor.shape_as_needed(font_sys.raw(), false);
             drop(font_sys);
 
-            // Fit box height to content
-            let min_h = self.font_size * LINE_HEIGHT_FACTOR;
+            // Grow the box for the content, never shrink the height chosen.
             let content_h: f32 = editor.with_buffer(content_height);
             let theme = cosmic::theme::active();
             let space_xxxs = 2. * theme.cosmic().space_xxxs() as f32;
-            self.bounding_box.height = content_h.max(min_h) + space_xxxs;
+            self.bounding_box.height = self.bounding_box.height.max(content_h + space_xxxs);
             editor.with_buffer_mut(|buf| {
                 buf.set_size(
                     Some(TEXT_INSET.mul_add(-2.0, self.bounding_box.width - space_xxxs)),
@@ -840,20 +860,8 @@ impl TextPreview {
             let space_xxxs = 2. * theme.cosmic().space_xxxs() as f32;
             let content_h: f32 = editor.with_buffer(content_height) + space_xxxs;
 
-            let width_only = matches!(
-                self.active_handle,
-                TextDragHandle::Left | TextDragHandle::Right
-            );
-
-            if width_only {
-                // Width handles
-                let min_h = self.font_size * LINE_HEIGHT_FACTOR;
-
-                self.bounding_box.height = content_h.max(min_h);
-            } else {
-                // Height handles
-                self.bounding_box.height = self.bounding_box.height.max(content_h);
-            }
+            // Grow for the content, never shrink the height chosen.
+            self.bounding_box.height = self.bounding_box.height.max(content_h);
         }
     }
 
@@ -976,16 +984,14 @@ impl ToolOperation for TextPreview {
             frame.translate(Vector::new(-center.x, -center.y));
         }
 
-        if self.bounding_box.width >= 1.0
-            && let Some(fill) = self.backdrop.fill()
-        {
-            frame.fill(
-                &Path::rounded_rectangle(
-                    self.bounding_box.position(),
-                    self.bounding_box.size(),
-                    self.backdrop.radius.into(),
-                ),
-                fill,
+        if self.bounding_box.width >= 1.0 {
+            draw_backdrop(
+                frame,
+                self.bounding_box,
+                self.backdrop,
+                self.color,
+                self.font_size,
+                BACKDROP_BORDER,
             );
         }
 
@@ -998,12 +1004,7 @@ impl ToolOperation for TextPreview {
         }
 
         if self.bounding_box.width >= 1.0 {
-            let theme = cosmic::theme::active();
-            let space_xxxs = theme.cosmic().space_xxxs() as f32;
-            let origin = Point::new(
-                self.bounding_box.x + space_xxxs + TEXT_INSET,
-                self.bounding_box.y + space_xxxs,
-            );
+            let origin = self.text_origin();
 
             if self.state == TextEditState::Editing && self.is_empty() {
                 let placeholder = canvas::Text {
@@ -1144,6 +1145,7 @@ impl ToolOperation for TextPreview {
             alignment: self.alignment,
             bounding_box: rotated_footprint(self.bounding_box, self.rotation_steps),
             backdrop: self.backdrop,
+            border_width: BACKDROP_BORDER,
             rotation_steps: self.rotation_steps,
             placeholder: self.placeholder.clone(),
         }))
@@ -1186,8 +1188,9 @@ impl ToolOperation for TextPreview {
                     }
                     TextDragHandle::Text => {
                         self.blink_start.set(Instant::now());
-                        let x = (lp.x - self.bounding_box.x) as i32;
-                        let y = (lp.y - self.bounding_box.y) as i32;
+                        let origin = self.text_origin();
+                        let x = (lp.x - origin.x) as i32;
+                        let y = (lp.y - origin.y) as i32;
 
                         // Track click count for double/triple click
                         let now = std::time::Instant::now();
@@ -1248,8 +1251,9 @@ impl ToolOperation for TextPreview {
             TextEditState::Editing if self.mouse_selecting => {
                 self.blink_start.set(Instant::now());
                 let lp = self.to_local(point);
-                let x = (lp.x - self.bounding_box.x) as i32;
-                let y = (lp.y - self.bounding_box.y) as i32;
+                let origin = self.text_origin();
+                let x = (lp.x - origin.x) as i32;
+                let y = (lp.y - origin.y) as i32;
                 self.editor_action(cosmic_text::Action::Drag { x, y });
             }
             _ => {}
@@ -1260,10 +1264,6 @@ impl ToolOperation for TextPreview {
         self.mouse_selecting = false;
         match self.state {
             TextEditState::PlacingDrag => {
-                if self.custom_dragged {
-                    // Bigger height drag = bigger font size (box is image-space)
-                    self.font_size = snap_font_size(self.bounding_box.height / LINE_HEIGHT_FACTOR);
-                }
                 self.init_editor();
                 self.state = TextEditState::Editing;
             }
