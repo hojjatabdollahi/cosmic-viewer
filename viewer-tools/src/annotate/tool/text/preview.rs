@@ -415,6 +415,10 @@ impl TextPreview {
                     buf.lines
                         .push(build_buffer_line(line_text, attrs_list, *line_align));
                 }
+                // Lines pushed by hand do not set dirty flag
+                for line_i in 0..buf.lines.len() {
+                    buf.line_layout(font_sys.raw(), line_i);
+                }
                 buf.shape_until_scroll(font_sys.raw(), false);
             });
 
