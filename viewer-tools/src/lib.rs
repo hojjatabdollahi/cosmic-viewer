@@ -14,7 +14,12 @@ pub use crate::annotate::FONT_SIZE_PRESETS_PT;
 use crate::rotate::RotateDirection;
 use cosmic::{
     Renderer,
-    iced::{Color, Point, Rectangle, Size, mouse, widget::canvas::Frame},
+    iced::{
+        Color, Point, Radians, Rectangle, Size,
+        advanced::image::{FilterMethod, Handle, Image},
+        mouse,
+        widget::canvas::Frame,
+    },
 };
 use image::{DynamicImage, RgbaImage};
 use std::{any::Any, fmt::Debug};
@@ -88,6 +93,49 @@ impl SampleSource<'_> {
             (point.y - self.origin.y) * self.scale,
         )
     }
+}
+
+/// max size for magnifier tiles to fit in a 2mb cache
+pub const TILE: u32 = 512;
+
+pub fn tiles(w: u32, h: u32) -> impl Iterator<Item = (u32, u32, u32, u32)> {
+    (0..h).step_by(TILE as usize).flat_map(move |y| {
+        (0..w)
+            .step_by(TILE as usize)
+            .map(move |x| (x, y, TILE.min(w - x), TILE.min(h - y)))
+    })
+}
+
+#[allow(clippy::cast_precision_loss)]
+#[must_use]
+pub fn tiled_images(pixels: &RgbaImage, bounds: Rectangle) -> Vec<(Image, Rectangle)> {
+    let (w, h) = pixels.dimensions();
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let unit = bounds.width / w as f32;
+    tiles(w, h)
+        .map(|(x, y, tw, th)| {
+            let tile = image::imageops::crop_imm(pixels, x, y, tw, th).to_image();
+            (
+                Image {
+                    handle: Handle::from_rgba(tw, th, tile.into_raw()),
+                    filter_method: FilterMethod::Nearest,
+                    rotation: Radians(0.0),
+                    border_radius: 0.0.into(),
+                    opacity: 1.0,
+                    snap: false,
+                },
+                Rectangle::new(
+                    Point::new(
+                        (x as f32).mul_add(unit, bounds.x),
+                        (y as f32).mul_add(unit, bounds.y),
+                    ),
+                    Size::new(tw as f32 * unit, th as f32 * unit),
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The theme's accent color, which marks a selected operation.

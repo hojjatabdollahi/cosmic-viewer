@@ -200,9 +200,14 @@ impl Default for TextFormat {
             bold: false,
             italic: false,
             underline: false,
-            alignment: Horizontal::Left,
+            alignment: Horizontal::Center,
         }
     }
+}
+
+#[must_use]
+pub fn vertical_inset(height: f32, content_h: f32, inset: f32) -> f32 {
+    inset + ((height - 2.0 * inset - content_h) / 2.0).max(0.0)
 }
 
 impl TextFormat {

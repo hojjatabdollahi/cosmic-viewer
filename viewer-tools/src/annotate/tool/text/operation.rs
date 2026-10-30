@@ -4,9 +4,9 @@ use crate::{
     ToolOperation,
     annotate::tool::text::{
         BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextSpan, build_buffer_line,
-        color_channel_u8, draw_buffer, group_spans,
+        color_channel_u8, content_height, draw_buffer, group_spans,
         preview::{TextEditState, TextPreview},
-        rotated_footprint, span_attrs,
+        rotated_footprint, span_attrs, vertical_inset,
     },
     rotate::RotateDirection,
 };
@@ -140,7 +140,6 @@ impl TextOperation {
         buffer.shape_until_scroll(font_sys.raw(), false);
         buffer
     }
-
 }
 
 impl ToolOperation for TextOperation {
@@ -186,7 +185,8 @@ impl ToolOperation for TextOperation {
         let space_xxxs = theme.cosmic().space_xxxs() as f32;
         let origin = Point::new(
             center.x - reading.width / 2.0 + TEXT_INSET + space_xxxs,
-            center.y - reading.height / 2.0 + space_xxxs,
+            center.y - reading.height / 2.0
+                + vertical_inset(reading.height, content_height(&buffer), space_xxxs),
         );
 
         let steps = self.rotation_steps % 4;
@@ -266,7 +266,6 @@ impl ToolOperation for TextOperation {
         let layer_h = (reading.height.ceil() as u32).max(1);
         let mut layer = RgbaImage::new(layer_w, layer_h);
         let layer_bounds = (layer_w as i32, layer_h as i32);
-
         let fallback_color = cosmic_text::Color::rgba(
             color_channel_u8(self.color.r),
             color_channel_u8(self.color.g),
@@ -275,7 +274,10 @@ impl ToolOperation for TextOperation {
         );
 
         let mut swash_cache = cosmic_text::SwashCache::new();
-        let origin = Point::new(TEXT_INSET + space_xxxs, space_xxxs);
+        let origin = Point::new(
+            TEXT_INSET + space_xxxs,
+            vertical_inset(reading.height, content_height(&buffer), space_xxxs),
+        );
         for run in buffer.layout_runs() {
             let line = &buffer.lines[run.line_i];
             let attrs_list = line.attrs_list();
