@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    BORDER_WIDTH, DEFAULT_BOX_WIDTH, DRAG_THRESHOLD, KeyOutcome, LINE_HEIGHT_FACTOR,
-    MIN_BOX_HEIGHT, MIN_BOX_WIDTH, TextDragHandle, TextFormat, TextOperation, TextSpan, TextStyle,
+    DEFAULT_BOX_WIDTH, DRAG_THRESHOLD, KeyOutcome, LINE_HEIGHT_FACTOR, MIN_BOX_HEIGHT,
+    MIN_BOX_WIDTH, TextDragHandle, TextFormat, TextOperation, TextSpan, TextStyle,
     build_buffer_line, color_channel_u8, content_height, encode_align, group_spans, intern_str,
     rotated_footprint, snap_font_size, span_attrs,
 };
@@ -853,27 +853,45 @@ impl TextPreview {
         }
     }
 
+    /// Bounding box is a two-tone dashed box just outside the text
     fn draw_bounding_box(&self, frame: &mut Frame<Renderer>, _scale: f32) {
+        const PAD: f32 = 4.0;
+        const DASH: [f32; 2] = [4.0, 4.0];
+        const BORDER: f32 = 1.5;
+        const HANDLE_R: f32 = 6.0;
         let r = self.bounding_box;
-        let theme = cosmic::theme::active();
-        let theme = theme.cosmic();
-        let neutral: Color = theme.control_5().into();
-        let accent: Color = theme.accent_color().into();
-        let border_w = BORDER_WIDTH;
+        let accent: Color = cosmic::theme::active().cosmic().accent_color().into();
 
-        // Border
-        frame.stroke(
-            &Path::rectangle(Point::new(r.x, r.y), Size::new(r.width, r.height)),
-            Stroke::default().with_color(neutral).with_width(border_w),
+        let rect = Path::rectangle(
+            Point::new(r.x - PAD, r.y - PAD),
+            Size::new(PAD.mul_add(2.0, r.width), PAD.mul_add(2.0, r.height)),
         );
-
-        let right = r.x + r.width;
-        let mid_y = r.y + r.height / 2.0;
-        let rad = 2.5;
-
-        // draw the circular handle markers on left and right
-        frame.fill(&Path::circle(Point { x: r.x, y: mid_y }, rad), accent);
-        frame.fill(&Path::circle(Point { x: right, y: mid_y }, rad), accent);
+        frame.stroke(
+            &rect,
+            Stroke::default()
+                .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.75))
+                .with_width(BORDER),
+        );
+        frame.stroke(
+            &rect,
+            Stroke {
+                line_dash: canvas::LineDash {
+                    segments: &DASH,
+                    offset: 0,
+                },
+                ..Stroke::default()
+                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.95))
+                    .with_width(BORDER)
+            },
+        );
+        for corner in [r.position(), Point::new(r.x + r.width, r.y + r.height)] {
+            let dot = Path::circle(corner, HANDLE_R);
+            frame.fill(&dot, accent);
+            frame.stroke(
+                &dot,
+                Stroke::default().with_color(Color::WHITE).with_width(1.5),
+            );
+        }
     }
 
     fn draw_glyphs(
