@@ -161,9 +161,9 @@ fn ellipse_path(center: Point, radius_x: f32, radius_y: f32) -> Path {
 }
 
 /// Head length as a multiple of the stroke width (NOT the arrow length).
-const ARROW_HEAD_STROKE_LEN_MULTIPLE: f32 = 3.0;
+const ARROW_HEAD_STROKE_LEN_MULTIPLE: f32 = 6.0;
 /// Head base width as a multiple of the stroke width, so the head stays proportional to the shaft.
-const ARROW_HEAD_STROKE_WIDTH_MULTIPLE: f32 = 2.5;
+const ARROW_HEAD_STROKE_WIDTH_MULTIPLE: f32 = 3.5;
 
 /// Filled-arrowhead geometry for a `width`-thick arrow from `start` to `end`: the head `base`
 /// (center of the head's rear edge - where the shaft should stop so its round cap is hidden and
