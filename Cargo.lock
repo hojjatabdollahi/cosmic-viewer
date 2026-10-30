@@ -6183,6 +6183,7 @@ version = "1.0.0"
 dependencies = [
  "libcosmic",
  "serde",
+ "viewer-tools",
 ]
 
 [[package]]

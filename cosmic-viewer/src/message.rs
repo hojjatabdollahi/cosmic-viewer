@@ -15,7 +15,7 @@ use trash::TrashItem;
 use viewer_canvas::CanvasMessage;
 use viewer_config::AppTheme;
 use viewer_tools::{
-    annotate::{AnnotateColor, AnnotateTool},
+    annotate::{AnnotateColor, AnnotateTool, TextStyle},
     crop::CropRatio,
 };
 
@@ -132,9 +132,7 @@ pub enum EditMessage {
     ShapePopupClose,
     StrokePopupToggle,
     ColorPicker(ColorPickerUpdate),
-    TextBold,
-    TextItalic,
-    TextUnderline,
+    TextStyle(TextStyle),
     TextFontSize(usize),
     TextFontFamily(usize),
     TextAlignment(Horizontal),

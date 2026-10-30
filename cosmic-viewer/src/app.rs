@@ -17,9 +17,9 @@ use cosmic::{
     iced::{
         self, Alignment, Background, Border, Color, Length, Point, Rectangle, Size, Subscription,
         Vector,
-        advanced::graphics::text::{cosmic_text, font_system},
+        advanced::graphics::text::cosmic_text,
         alignment::Horizontal,
-        clipboard, event, font,
+        clipboard, event,
         keyboard::{
             Modifiers,
             key::{Key, Named},
@@ -52,7 +52,7 @@ use cosmic::{
 };
 use image::DynamicImage;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
@@ -68,8 +68,9 @@ use viewer_toolbar::{ItemPriority, ToolbarItem, ToolbarMode, responsive_toolbar}
 use viewer_tools::{
     FONT_SIZE_PRESETS_PT, ToolOperation,
     annotate::{
-        AnnotateColor, AnnotateTool, HighlighterPreview, PenPreview, ShapeKind, ShapePreview,
-        TextDragHandle, TextOperation, TextPreview,
+        AnnotateColor, AnnotateTool, HighlighterPreview, KeyOutcome, PenPreview, STROKE_PRESETS_PX,
+        ShapeKind, ShapePreview, TextDragHandle, TextFormat, TextOperation, TextPreview, TextStyle,
+        font_families,
         tool::{FONT_SIZE_LABELS, pt_to_px},
     },
     crop::{CropOperation, CropRatio, CropSelection},
@@ -83,13 +84,6 @@ use viewer_widgets::dashed_shape::DashedBorder;
 enum PendingAction {
     Replay(Box<ViewerMessage>),
     Quit,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TextStyle {
-    Bold,
-    Italic,
-    Underline,
 }
 
 // reason: independent UI toggle flags (text styles, popups, fullscreen, prefs);
@@ -118,13 +112,8 @@ pub struct CosmicViewer {
     move_target: Option<usize>,
     move_start: Option<Point>,
     font_families: Vec<&'static str>,
-    text_font_family: &'static str,
     text_font_index: Option<usize>,
-    text_font_size: f32,
-    text_bold: bool,
-    text_italic: bool,
-    text_underline: bool,
-    text_alignment: Horizontal,
+    text_format: TextFormat,
     text_style_model: segmented_button::MultiSelectModel,
     text_align_model: segmented_button::SingleSelectModel,
     show_text_format_menu: bool,
@@ -182,8 +171,7 @@ impl CosmicViewer {
     }
 
     fn save_last_color(&mut self) {
-        let c = self.annotate_color.0;
-        self.config.last_color = Some([c.r, c.g, c.b, c.a]);
+        self.config.last_color = Some(self.annotate_color);
         if let Ok(config_handle) = viewer_config::config() {
             let _ = self.config.write_entry(&config_handle);
         }
@@ -1144,9 +1132,9 @@ impl CosmicViewer {
 
         for entity in style_entities {
             let active = match self.text_style_model.data::<TextStyle>(entity).copied() {
-                Some(TextStyle::Bold) => self.text_bold,
-                Some(TextStyle::Italic) => self.text_italic,
-                Some(TextStyle::Underline) => self.text_underline,
+                Some(TextStyle::Bold) => self.text_format.bold,
+                Some(TextStyle::Italic) => self.text_format.italic,
+                Some(TextStyle::Underline) => self.text_format.underline,
                 None => continue,
             };
 
@@ -1158,7 +1146,8 @@ impl CosmicViewer {
         }
 
         let align_entity = self.text_align_model.iter().find(|&entity| {
-            self.text_align_model.data::<Horizontal>(entity).copied() == Some(self.text_alignment)
+            self.text_align_model.data::<Horizontal>(entity).copied()
+                == Some(self.text_format.alignment)
         });
 
         if let Some(entity) = align_entity {
@@ -1184,9 +1173,7 @@ impl CosmicViewer {
 
         if self.show_text_format_menu {
             // presets are exact integer-valued floats; match the active size to one.
-            let font_size_selected = FONT_SIZE_PRESETS_PT
-                .iter()
-                .position(|pt| (pt_to_px(*pt) - self.text_font_size).abs() < 0.01);
+            let font_size_selected = self.text_format.size_index();
 
             let font_row = Row::new()
                 .push(dropdown(&self.font_families, self.text_font_index, |idx| {
@@ -1244,7 +1231,7 @@ impl CosmicViewer {
                     &[
                         "2px", "4px", "6px", "8px", "10px", "12px", "16px", "24px", "32px",
                     ][..],
-                    &[2_f32, 4., 6., 8., 10., 12., 16., 24., 32.][..],
+                    &STROKE_PRESETS_PX[..],
                     self.annotate_stroke_size,
                 )
             } else {
@@ -1252,7 +1239,7 @@ impl CosmicViewer {
                     &[
                         "2px", "4px", "6px", "8px", "10px", "12px", "16px", "24px", "32px",
                     ][..],
-                    &[2_f32, 4., 6., 8., 10., 12., 16., 24., 32.][..],
+                    &STROKE_PRESETS_PX[..],
                     self.annotate_stroke_size,
                 )
             };
@@ -1401,16 +1388,13 @@ impl Application for CosmicViewer {
 
         let scroll_id = Id::unique();
 
-        let families = load_font_families();
-        let default_family = match cosmic::font::default().family {
-            font::Family::Name(name) => name,
-            _ => "Sans",
-        };
-        let font_index = families.iter().position(|&fam| fam == default_family);
+        let text_format = TextFormat::default();
+        let families = font_families();
+        let text_font_index = families
+            .iter()
+            .position(|&fam| fam == text_format.font_family);
 
-        let initial_color = config
-            .last_color
-            .map(|c| Color::from_rgba(c[0], c[1], c[2], c[3]));
+        let initial_color = config.last_color.map(Color::from);
         let app_themes = vec![fl!("match-desktop"), fl!("dark"), fl!("light")];
         core.nav_bar_set_toggled(config.show_navbar && flags.as_ref().is_none_or(|p| p.is_dir()));
         let mut viewer = Self {
@@ -1429,13 +1413,13 @@ impl Application for CosmicViewer {
             context_menu_position: None,
             annotate_tool: AnnotateTool::default(),
             annotate_color: initial_color.map(AnnotateColor).unwrap_or_default(),
-            annotate_stroke_size: 2.,
+            annotate_stroke_size: STROKE_PRESETS_PX[0],
             crop_ratio: CropRatio::Custom,
             crop_ratio_popup: false,
             text_editing: false,
             move_target: None,
             move_start: None,
-            font_families: load_font_families(),
+            font_families: families,
             shape_popup: false,
             stroke_popup: false,
             color_picker: cosmic::widget::ColorPickerModel::new(
@@ -1448,13 +1432,8 @@ impl Application for CosmicViewer {
             .height(Length::Fixed(148.0)),
             has_custom_color: false,
             selected_shape: AnnotateTool::Rectangle,
-            text_font_family: default_family,
-            text_font_index: font_index,
-            text_font_size: pt_to_px(24.0),
-            text_bold: false,
-            text_italic: false,
-            text_underline: false,
-            text_alignment: Horizontal::Left,
+            text_font_index,
+            text_format,
             text_style_model: segmented_button::Model::builder()
                 .insert(|btn| {
                     btn.icon(icon_cache_get("format-text-bold-symbolic").icon())
@@ -2070,11 +2049,11 @@ impl Application for CosmicViewer {
                 }
             },
             ViewerMessage::TextPaste(text) => {
-                if self.text_editing && !text.is_empty() {
+                if self.text_editing {
                     if let Some(preview) = self.viewport.preview_mut()
                         && let Some(t) = preview.as_any_mut().downcast_mut::<TextPreview>()
                     {
-                        t.insert_with_attrs(&text);
+                        t.paste(&text);
                     }
                     self.viewport.rebuild_display();
                 }
@@ -2325,139 +2304,17 @@ impl Application for CosmicViewer {
                     return self.update(ViewerMessage::MoveToTrash);
                 }
 
-                let is_text_editing = self.text_editing
-                    && self
+                if self.text_editing
+                    && let Some(t) = self
                         .viewport
                         .preview_mut()
                         .and_then(|preview| preview.as_any_mut().downcast_mut::<TextPreview>())
-                        .is_some();
-
-                let preview = self
-                    .viewport
-                    .preview_mut()
-                    .and_then(|preview| preview.as_any_mut().downcast_mut::<TextPreview>());
-
-                if is_text_editing {
-                    let shift = modifiers.shift();
-
-                    if modifiers.control() {
-                        if let Key::Character(c) = &key {
-                            match c.as_str() {
-                                "b" => {
-                                    self.text_bold = !self.text_bold;
-                                    if let Some(preview) = self.viewport.preview_mut()
-                                        && let Some(t) =
-                                            preview.as_any_mut().downcast_mut::<TextPreview>()
-                                    {
-                                        if t.has_selection() {
-                                            let bold = self.text_bold;
-                                            t.apply_attr_to_selection(|a| {
-                                                a.weight(if bold {
-                                                    cosmic_text::Weight::BOLD
-                                                } else {
-                                                    cosmic_text::Weight::NORMAL
-                                                })
-                                            });
-                                        }
-                                        t.bold = self.text_bold;
-                                    }
-                                    self.sync_text_format_models();
-                                    return Task::none();
-                                }
-                                "i" => {
-                                    self.text_italic = !self.text_italic;
-                                    if let Some(preview) = self.viewport.preview_mut()
-                                        && let Some(t) =
-                                            preview.as_any_mut().downcast_mut::<TextPreview>()
-                                    {
-                                        if t.has_selection() {
-                                            let italic = self.text_italic;
-                                            t.apply_attr_to_selection(|a| {
-                                                a.style(if italic {
-                                                    cosmic_text::Style::Italic
-                                                } else {
-                                                    cosmic_text::Style::Normal
-                                                })
-                                            });
-                                        }
-                                        t.italic = self.text_italic;
-                                    }
-                                    self.sync_text_format_models();
-                                    return Task::none();
-                                }
-                                "u" => {
-                                    self.text_underline = !self.text_underline;
-                                    if let Some(preview) = self.viewport.preview_mut()
-                                        && let Some(t) =
-                                            preview.as_any_mut().downcast_mut::<TextPreview>()
-                                    {
-                                        if t.has_selection() {
-                                            let underline = self.text_underline;
-                                            t.apply_attr_to_selection(|a| {
-                                                a.metadata(usize::from(underline))
-                                            });
-                                        }
-                                        t.underline = self.text_underline;
-                                    }
-                                    self.sync_text_format_models();
-                                    return Task::none();
-                                }
-                                "a" => {
-                                    if let Some(preview) = self.viewport.preview_mut()
-                                        && let Some(t) =
-                                            preview.as_any_mut().downcast_mut::<TextPreview>()
-                                    {
-                                        t.select_all();
-                                    }
-                                    return Task::none();
-                                }
-                                "c" => {
-                                    if let Some(preview) = self.viewport.preview_ref()
-                                        && let Some(t) =
-                                            preview.as_any().downcast_ref::<TextPreview>()
-                                        && let Some(sel) = t.copy_selection()
-                                    {
-                                        return cosmic::iced::clipboard::write(sel);
-                                    }
-                                    return Task::none();
-                                }
-                                "v" => {
-                                    return cosmic::iced::clipboard::read().map(|opt| {
-                                        cosmic::Action::App(ViewerMessage::TextPaste(
-                                            opt.unwrap_or_default(),
-                                        ))
-                                    });
-                                }
-                                "x" => {
-                                    if let Some(preview) = self.viewport.preview_ref()
-                                        && let Some(t) =
-                                            preview.as_any().downcast_ref::<TextPreview>()
-                                        && let Some(sel) = t.copy_selection()
-                                    {
-                                        let task = cosmic::iced::clipboard::write(sel);
-                                        if let Some(preview) = self.viewport.preview_mut()
-                                            && let Some(t) =
-                                                preview.as_any_mut().downcast_mut::<TextPreview>()
-                                        {
-                                            t.delete_selection();
-                                        }
-                                        return task;
-                                    }
-                                    return Task::none();
-                                }
-                                _ => {}
-                            }
-                        }
-                        return Task::none();
-                    }
-
-                    match &key {
-                        Key::Named(Named::Enter) if shift => {
-                            if let Some(preview) = preview {
-                                preview.editor_action(cosmic_text::Action::Enter);
-                            }
-                        }
-                        Key::Named(Named::Enter | Named::Escape) => {
+                {
+                    let outcome = t.handle_key(&key, modifiers, text.as_deref());
+                    let format = t.format();
+                    let color = t.color;
+                    match outcome {
+                        KeyOutcome::Commit => {
                             if self.color_picker.get_is_active() {
                                 _ = self.color_picker.update::<ViewerMessage>(
                                     color_picker::ColorPickerUpdate::ToggleColorPicker,
@@ -2465,107 +2322,37 @@ impl Application for CosmicViewer {
                             }
                             self.viewport.apply_tool();
                             self.text_editing = false;
-                            self.text_bold = false;
-                            self.text_italic = false;
-                            self.text_underline = false;
+                            self.text_format.bold = false;
+                            self.text_format.italic = false;
+                            self.text_format.underline = false;
                             self.viewport.set_active_tool(Some(ToolKind::Annotate));
-                            self.viewport.set_preview(Some(Box::new(TextPreview::new(
-                                self.annotate_color.0,
-                                self.text_font_size,
-                                self.text_font_family,
-                                false,
-                                false,
-                                false,
-                                self.text_alignment,
-                                fl!("type-here"),
-                            ))));
+                            self.viewport
+                                .set_preview(Some(Box::new(TextPreview::with_format(
+                                    self.annotate_color.0,
+                                    &self.text_format,
+                                    fl!("type-here"),
+                                ))));
                             self.sync_text_format_models();
                         }
-                        Key::Named(Named::Backspace) => {
-                            if let Some(preview) = preview {
-                                preview.editor_action(cosmic_text::Action::Backspace);
-                            }
+                        KeyOutcome::Copy(sel) => return clipboard::write(sel),
+                        KeyOutcome::Paste => {
+                            return clipboard::read().map(|opt| {
+                                cosmic::Action::App(ViewerMessage::TextPaste(
+                                    opt.unwrap_or_default(),
+                                ))
+                            });
                         }
-                        Key::Named(Named::Delete) => {
-                            if let Some(preview) = preview {
-                                preview.editor_action(cosmic_text::Action::Delete);
-                            }
+                        KeyOutcome::Consumed | KeyOutcome::FormatChanged => {
+                            self.text_format = format;
+                            self.text_font_index = self
+                                .font_families
+                                .iter()
+                                .position(|&f| f == format.font_family);
+                            self.annotate_color = AnnotateColor(color);
+                            self.sync_text_format_models();
                         }
-                        Key::Named(Named::ArrowLeft) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::Left, shift);
-                            }
-                        }
-                        Key::Named(Named::ArrowRight) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::Right, shift);
-                            }
-                        }
-                        Key::Named(Named::ArrowUp) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::Up, shift);
-                            }
-                        }
-                        Key::Named(Named::ArrowDown) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::Down, shift);
-                            }
-                        }
-                        Key::Named(Named::Home) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::Home, shift);
-                            }
-                        }
-                        Key::Named(Named::End) => {
-                            if let Some(preview) = preview {
-                                preview.motion_with_shift(cosmic_text::Motion::End, shift);
-                            }
-                        }
-                        Key::Character(c) if c.as_str() == " " => {
-                            if let Some(preview) = preview {
-                                preview.insert_with_attrs(" ");
-                            }
-                        }
-                        _ => {
-                            if let Some(txt) = &text
-                                && let Some(preview) = preview
-                            {
-                                for ch in txt.chars() {
-                                    let mut buf = [0u8; 4];
-                                    preview.insert_with_attrs(ch.encode_utf8(&mut buf));
-                                }
-                            }
-                        }
+                        KeyOutcome::Ignored => {}
                     }
-
-                    let is_modifier = matches!(
-                        key,
-                        Key::Named(
-                            Named::Shift
-                                | Named::Control
-                                | Named::Alt
-                                | Named::Super
-                                | Named::CapsLock
-                        )
-                    );
-                    if !is_modifier
-                        && let Some(preview) = self.viewport.preview_mut()
-                        && let Some(t) = preview.as_any_mut().downcast_mut::<TextPreview>()
-                    {
-                        if !t.sync_format_over_selection() {
-                            t.sync_format_at_cursor();
-                        }
-                        self.text_bold = t.bold;
-                        self.text_italic = t.italic;
-                        self.text_underline = t.underline;
-                        self.text_alignment = t.alignment;
-                        self.text_font_size = t.font_size;
-                        self.text_font_family = t.font_family;
-                        self.text_font_index =
-                            self.font_families.iter().position(|&f| f == t.font_family);
-                        self.annotate_color = AnnotateColor(t.color);
-                    }
-                    self.sync_text_format_models();
                 } else if modifiers == Modifiers::NONE
                     && matches!(key, Key::Named(Named::ArrowLeft))
                 {
@@ -2984,12 +2771,7 @@ impl Application for CosmicViewer {
                                     if !t.sync_format_over_selection() {
                                         t.sync_format_at_cursor();
                                     }
-                                    self.text_bold = t.bold;
-                                    self.text_italic = t.italic;
-                                    self.text_underline = t.underline;
-                                    self.text_alignment = t.alignment;
-                                    self.text_font_size = t.font_size;
-                                    self.text_font_family = t.font_family;
+                                    self.text_format = t.format();
                                     self.text_font_index = self
                                         .font_families
                                         .iter()
@@ -3008,16 +2790,12 @@ impl Application for CosmicViewer {
                             self.viewport.apply_tool();
                             self.text_editing = false;
                             self.viewport.set_active_tool(Some(ToolKind::Annotate));
-                            self.viewport.set_preview(Some(Box::new(TextPreview::new(
-                                self.annotate_color.0,
-                                self.text_font_size,
-                                self.text_font_family,
-                                self.text_bold,
-                                self.text_italic,
-                                self.text_underline,
-                                self.text_alignment,
-                                fl!("type-here"),
-                            ))));
+                            self.viewport
+                                .set_preview(Some(Box::new(TextPreview::with_format(
+                                    self.annotate_color.0,
+                                    &self.text_format,
+                                    fl!("type-here"),
+                                ))));
                             self.viewport.rebuild_display();
                             return Task::none();
                         }
@@ -3039,12 +2817,7 @@ impl Application for CosmicViewer {
                         };
 
                         if let Some(preview) = re_edit {
-                            self.text_bold = preview.bold;
-                            self.text_italic = preview.italic;
-                            self.text_underline = preview.underline;
-                            self.text_font_size = preview.font_size;
-                            self.text_font_family = preview.font_family;
-                            self.text_alignment = preview.alignment;
+                            self.text_format = preview.format();
                             self.annotate_color = AnnotateColor(preview.color);
                             self.text_editing = true;
                             self.viewport.set_preview(Some(Box::new(preview)));
@@ -3053,16 +2826,12 @@ impl Application for CosmicViewer {
                             return Task::none();
                         }
 
-                        self.viewport.set_preview(Some(Box::new(TextPreview::new(
-                            self.annotate_color.0,
-                            self.text_font_size,
-                            self.text_font_family,
-                            self.text_bold,
-                            self.text_italic,
-                            self.text_underline,
-                            self.text_alignment,
-                            fl!("type-here"),
-                        ))));
+                        self.viewport
+                            .set_preview(Some(Box::new(TextPreview::with_format(
+                                self.annotate_color.0,
+                                &self.text_format,
+                                fl!("type-here"),
+                            ))));
                     }
 
                     if let Some(size) = self.viewport.image_size()
@@ -3096,10 +2865,7 @@ impl Application for CosmicViewer {
                         if !t.sync_format_over_selection() {
                             t.sync_format_at_cursor();
                         }
-                        self.text_bold = t.bold;
-                        self.text_italic = t.italic;
-                        self.text_underline = t.underline;
-                        self.text_alignment = t.alignment;
+                        self.text_format = t.format();
                     } else {
                         self.sync_text_format_models();
                     }
@@ -3125,10 +2891,7 @@ impl Application for CosmicViewer {
                         if !t.sync_format_over_selection() {
                             t.sync_format_at_cursor();
                         }
-                        self.text_bold = t.bold;
-                        self.text_italic = t.italic;
-                        self.text_underline = t.underline;
-                        self.text_alignment = t.alignment;
+                        self.text_format = t.format();
                     } else {
                         self.sync_text_format_models();
                     }
@@ -3253,14 +3016,14 @@ impl Application for CosmicViewer {
                     }
                     EditMessage::AnnotateStroke(size) => {
                         if self.annotate_tool == AnnotateTool::Highlighter {
-                            let sizes: [f32; 7] = [8., 10., 12., 14., 16., 18., 20.];
-
-                            if let Some((&size, select_target)) =
-                                sizes.get(size).zip(self.viewport.select_target)
-                            {
-                                self.viewport.operations_mut()[select_target]
-                                    .set_annotation_stroke(size);
-
+                            if let Some(&size) = STROKE_PRESETS_PX.get(size) {
+                                if let Some(o) = self
+                                    .viewport
+                                    .select_target
+                                    .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                                {
+                                    o.set_annotation_stroke(size);
+                                }
                                 self.annotate_stroke_size = size;
                                 if let Some(highlighter) =
                                     self.viewport.preview_mut().and_then(|preview| {
@@ -3271,8 +3034,7 @@ impl Application for CosmicViewer {
                                 }
                             }
                         } else {
-                            let sizes: [f32; 9] = [2., 4., 6., 8., 10., 12., 16., 24., 32.];
-                            if let Some(&size) = sizes.get(size) {
+                            if let Some(&size) = STROKE_PRESETS_PX.get(size) {
                                 if let Some(o) = self
                                     .viewport
                                     .select_target
@@ -3280,7 +3042,6 @@ impl Application for CosmicViewer {
                                 {
                                     o.set_annotation_stroke(size);
                                 }
-
                                 self.annotate_stroke_size = size;
                                 if let Some(preview) = self.viewport.preview_mut() {
                                     if let Some(pen) =
@@ -3356,16 +3117,13 @@ impl Application for CosmicViewer {
                                 ))));
                             }
                             AnnotateTool::Text => {
-                                self.viewport.set_preview(Some(Box::new(TextPreview::new(
-                                    self.annotate_color.0,
-                                    self.text_font_size,
-                                    self.text_font_family,
-                                    self.text_bold,
-                                    self.text_italic,
-                                    self.text_underline,
-                                    self.text_alignment,
-                                    fl!("type-here"),
-                                ))));
+                                self.viewport.set_preview(Some(Box::new(
+                                    TextPreview::with_format(
+                                        self.annotate_color.0,
+                                        &self.text_format,
+                                        fl!("type-here"),
+                                    ),
+                                )));
                                 self.viewport.set_active_tool(Some(ToolKind::Annotate));
                             }
                         }
@@ -3698,140 +3456,62 @@ impl Application for CosmicViewer {
                     EditMessage::ToggleTextFormatMenu => {
                         self.show_text_format_menu = !self.show_text_format_menu;
                     }
-                    EditMessage::TextBold => {
-                        // if we have an operation, convert to preview, select all, apply change, and then
-                        self.text_bold = !self.text_bold;
-                        let bold = self.text_bold;
-
-                        if let Some(d) = self
+                    EditMessage::TextStyle(style) => {
+                        if let Some(text) = self
                             .viewport
-                            .select_target
-                            .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                            .preview_mut()
+                            .and_then(|preview| preview.as_any_mut().downcast_mut::<TextPreview>())
                         {
-                            if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
+                            text.toggle_style(style);
+                            self.text_format = text.format();
+                        } else {
+                            let f = &mut self.text_format;
+                            let on = match style {
+                                TextStyle::Bold => {
+                                    f.bold = !f.bold;
+                                    f.bold
+                                }
+                                TextStyle::Italic => {
+                                    f.italic = !f.italic;
+                                    f.italic
+                                }
+                                TextStyle::Underline => {
+                                    f.underline = !f.underline;
+                                    f.underline
+                                }
+                            };
+                            // A selected label takes the change whole.
+                            if let Some(d) = self
+                                .viewport
+                                .select_target
+                                .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                                && let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>()
+                            {
                                 let mut p = o.to_preview();
                                 p.select_all();
-                                p.apply_attr_to_selection(|a| {
-                                    a.weight(if bold {
-                                        cosmic_text::Weight::BOLD
-                                    } else {
-                                        cosmic_text::Weight::NORMAL
-                                    })
-                                });
+                                p.set_style(style, on);
                                 if let Some(committed) = p.commit() {
                                     *d = committed;
                                 }
                             }
-                        }
-
-                        if let Some(preview) = self.viewport.preview_mut()
-                            && let Some(text) = preview.as_any_mut().downcast_mut::<TextPreview>()
-                        {
-                            if text.has_selection() {
-                                text.apply_attr_to_selection(|a| {
-                                    a.weight(if bold {
-                                        cosmic_text::Weight::BOLD
-                                    } else {
-                                        cosmic_text::Weight::NORMAL
-                                    })
-                                });
-                            }
-                            text.bold = self.text_bold;
-                        }
-                        self.viewport.rebuild_display();
-                        self.sync_text_format_models();
-                    }
-                    EditMessage::TextItalic => {
-                        self.text_italic = !self.text_italic;
-                        let italic = self.text_italic;
-
-                        if let Some(d) = self
-                            .viewport
-                            .select_target
-                            .and_then(|i| self.viewport.operations_mut().get_mut(i))
-                        {
-                            if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
-                                let mut p = o.to_preview();
-                                p.select_all();
-                                p.apply_attr_to_selection(|a| {
-                                    a.style(if italic {
-                                        cosmic_text::Style::Italic
-                                    } else {
-                                        cosmic_text::Style::Normal
-                                    })
-                                });
-                                if let Some(committed) = p.commit() {
-                                    *d = committed;
-                                }
-                            }
-                        }
-
-                        if let Some(preview) = self.viewport.preview_mut()
-                            && let Some(text) = preview.as_any_mut().downcast_mut::<TextPreview>()
-                        {
-                            if text.has_selection() {
-                                text.apply_attr_to_selection(|a| {
-                                    a.style(if italic {
-                                        cosmic_text::Style::Italic
-                                    } else {
-                                        cosmic_text::Style::Normal
-                                    })
-                                });
-                            }
-                            text.italic = self.text_italic;
-                        }
-                        self.viewport.rebuild_display();
-                        self.sync_text_format_models();
-                    }
-                    EditMessage::TextUnderline => {
-                        self.text_underline = !self.text_underline;
-                        let underline = self.text_underline;
-
-                        if let Some(d) = self
-                            .viewport
-                            .select_target
-                            .and_then(|i| self.viewport.operations_mut().get_mut(i))
-                        {
-                            if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
-                                let mut p = o.to_preview();
-                                p.select_all();
-                                p.apply_attr_to_selection(|a| a.metadata(usize::from(underline)));
-                                if let Some(committed) = p.commit() {
-                                    *d = committed;
-                                }
-                            }
-                        }
-
-                        if let Some(preview) = self.viewport.preview_mut()
-                            && let Some(text) = preview.as_any_mut().downcast_mut::<TextPreview>()
-                        {
-                            if text.has_selection() {
-                                text.apply_attr_to_selection(|a| {
-                                    a.metadata(usize::from(underline))
-                                });
-                            }
-                            text.underline = self.text_underline;
                         }
                         self.viewport.rebuild_display();
                         self.sync_text_format_models();
                     }
                     EditMessage::TextAlignment(alignment) => {
-                        self.text_alignment = alignment;
-
+                        self.text_format.alignment = alignment;
                         if let Some(d) = self
                             .viewport
                             .select_target
                             .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                            && let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>()
                         {
-                            if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
-                                let mut p = o.to_preview();
-                                p.set_line_alignment(alignment);
-                                if let Some(committed) = p.commit() {
-                                    *d = committed;
-                                }
+                            let mut p = o.to_preview();
+                            p.set_line_alignment(alignment);
+                            if let Some(committed) = p.commit() {
+                                *d = committed;
                             }
                         }
-
                         if let Some(preview) = self.viewport.preview_mut()
                             && let Some(text) = preview.as_any_mut().downcast_mut::<TextPreview>()
                         {
@@ -3843,23 +3523,20 @@ impl Application for CosmicViewer {
                     EditMessage::TextFontSize(idx) => {
                         if let Some(&size_pt) = FONT_SIZE_PRESETS_PT.get(idx) {
                             let size_px = pt_to_px(size_pt);
-
+                            self.text_format.font_size = size_px;
                             if let Some(d) = self
                                 .viewport
                                 .select_target
                                 .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                                && let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>()
                             {
-                                if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
-                                    let mut p = o.to_preview();
-                                    p.select_all();
-                                    p.update_font_size(size_px);
-                                    if let Some(committed) = p.commit() {
-                                        *d = committed;
-                                    }
+                                let mut p = o.to_preview();
+                                p.select_all();
+                                p.update_font_size(size_px);
+                                if let Some(committed) = p.commit() {
+                                    *d = committed;
                                 }
                             }
-
-                            self.text_font_size = size_px;
                             if let Some(preview) = self.viewport.preview_mut()
                                 && let Some(text) =
                                     preview.as_any_mut().downcast_mut::<TextPreview>()
@@ -3872,25 +3549,20 @@ impl Application for CosmicViewer {
                     EditMessage::TextFontFamily(idx) => {
                         self.text_font_index = Some(idx);
                         let fam = self.font_families[idx];
-                        self.text_font_family = fam;
-
+                        self.text_format.font_family = fam;
                         if let Some(d) = self
                             .viewport
                             .select_target
                             .and_then(|i| self.viewport.operations_mut().get_mut(i))
+                            && let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>()
                         {
-                            if let Some(o) = d.as_any_mut().downcast_mut::<TextOperation>() {
-                                let mut p = o.to_preview();
-                                p.select_all();
-                                p.apply_attr_to_selection(|a| {
-                                    a.family(cosmic_text::Family::Name(fam))
-                                });
-                                if let Some(committed) = p.commit() {
-                                    *d = committed;
-                                }
+                            let mut p = o.to_preview();
+                            p.select_all();
+                            p.apply_attr_to_selection(|a| a.family(cosmic_text::Family::Name(fam)));
+                            if let Some(committed) = p.commit() {
+                                *d = committed;
                             }
                         }
-
                         if let Some(preview) = self.viewport.preview_mut()
                             && let Some(text) = preview.as_any_mut().downcast_mut::<TextPreview>()
                         {
@@ -3904,15 +3576,10 @@ impl Application for CosmicViewer {
                         self.viewport.rebuild_display();
                     }
                     EditMessage::TextStyleActivated(entity) => {
-                        let msg = match self.text_style_model.data::<TextStyle>(entity).copied() {
-                            Some(TextStyle::Bold) => Some(EditMessage::TextBold),
-                            Some(TextStyle::Italic) => Some(EditMessage::TextItalic),
-                            Some(TextStyle::Underline) => Some(EditMessage::TextUnderline),
-                            None => None,
-                        };
-
-                        if let Some(msg) = msg {
-                            return self.update(ViewerMessage::Edit(msg));
+                        if let Some(style) =
+                            self.text_style_model.data::<TextStyle>(entity).copied()
+                        {
+                            return self.update(ViewerMessage::Edit(EditMessage::TextStyle(style)));
                         }
                     }
                     EditMessage::TextAlignActivated(entity) => {
@@ -4170,30 +3837,6 @@ fn format_number(num: u64) -> String {
 fn format_system_time(time: std::time::SystemTime) -> String {
     let date_time: chrono::DateTime<chrono::Local> = time.into();
     date_time.format("%a %d %b %Y %I:%M:%S %p %Z").to_string()
-}
-
-// reason: the write guard must live across the whole `.faces()` walk (its single
-// use); clippy's auto-merge suggestion can't see through the borrow chain.
-#[allow(clippy::significant_drop_tightening)]
-fn load_font_families() -> Vec<&'static str> {
-    // Scope the write guard so the font-system lock is released before sorting.
-    let mut families: Vec<String> = {
-        let mut font_sys = font_system().write().expect("Read font system");
-        let unique: HashSet<String> = font_sys
-            .raw()
-            .db()
-            .faces()
-            .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
-            .collect();
-        unique.into_iter().collect()
-    };
-
-    families.sort();
-
-    families
-        .into_iter()
-        .map(|name| &*Box::leak(name.into_boxed_str()))
-        .collect()
 }
 
 // Wallpaper functions

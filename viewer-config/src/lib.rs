@@ -145,7 +145,7 @@ pub struct ViewerConfig {
     pub wallpaper_behavior: WallpaperBehavior,
     pub sort_mode: SortMode,
     pub sort_order: SortOrder,
-    pub last_color: Option<[f32; 4]>,
+    pub last_color: Option<viewer_tools::annotate::AnnotateColor>,
     pub app_theme: AppTheme,
     pub show_navbar: bool,
 }
