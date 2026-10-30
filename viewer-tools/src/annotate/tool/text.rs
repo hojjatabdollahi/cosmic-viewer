@@ -3,9 +3,11 @@
 pub mod operation;
 pub mod preview;
 
+use cosmic::Renderer;
 use cosmic::iced::advanced::graphics::text::{cosmic_text, font_system};
 use cosmic::iced::alignment::Horizontal;
-use cosmic::iced::{Point, Rectangle, Size, font, mouse};
+use cosmic::iced::widget::canvas::{Frame, Path, Stroke};
+use cosmic::iced::{Color, Point, Rectangle, Size, Vector, font, mouse};
 pub use operation::TextOperation;
 pub use preview::TextPreview;
 use std::collections::HashSet;
@@ -341,6 +343,94 @@ pub fn snap_font_size(target_px: f32) -> f32 {
         .unwrap_or(24.0);
 
     pt_to_px(snapped_pt)
+}
+
+/// `cosmic_text`'s 8-bit color as iced's.
+#[must_use]
+pub fn iced_color(c: cosmic_text::Color) -> Color {
+    Color::from_rgba8(c.r(), c.g(), c.b(), f32::from(c.a()) / 255.0)
+}
+
+/// A line alignment as `cosmic_text` wants it.
+#[must_use]
+pub const fn ct_align(align: Horizontal) -> cosmic_text::Align {
+    match align {
+        Horizontal::Left => cosmic_text::Align::Left,
+        Horizontal::Center => cosmic_text::Align::Center,
+        Horizontal::Right => cosmic_text::Align::Right,
+    }
+}
+
+/// Draw a laid-out buffer onto a canvas frame glyph by glyph, the way iced draws
+#[allow(clippy::cast_precision_loss)]
+pub fn draw_buffer(
+    frame: &mut Frame<Renderer>,
+    buffer: &cosmic_text::Buffer,
+    origin: Point,
+    default: Color,
+) {
+    use cosmic_text::Command;
+
+    let mut font_sys = font_system().write().expect("Write font system");
+    let mut swash = cosmic_text::SwashCache::new();
+    for run in buffer.layout_runs() {
+        let attrs_list = buffer.lines[run.line_i].attrs_list();
+        for glyph in run.glyphs {
+            let attrs = attrs_list.get_span(glyph.start);
+            let color = attrs.color_opt.map_or(default, iced_color);
+            let offset = Vector::new(
+                origin.x + glyph.x + glyph.x_offset,
+                origin.y + run.line_y + glyph.y_offset,
+            );
+            let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+            if let Some(commands) = swash.get_outline_commands(font_sys.raw(), key) {
+                let path = Path::new(|p| {
+                    for command in commands {
+                        match command {
+                            Command::MoveTo(a) => p.move_to(Point::new(a.x, -a.y) + offset),
+                            Command::LineTo(a) => p.line_to(Point::new(a.x, -a.y) + offset),
+                            Command::CurveTo(a, b, c) => p.bezier_curve_to(
+                                Point::new(a.x, -a.y) + offset,
+                                Point::new(b.x, -b.y) + offset,
+                                Point::new(c.x, -c.y) + offset,
+                            ),
+                            Command::QuadTo(a, b) => p.quadratic_curve_to(
+                                Point::new(a.x, -a.y) + offset,
+                                Point::new(b.x, -b.y) + offset,
+                            ),
+                            Command::Close => p.close(),
+                        }
+                    }
+                });
+                frame.fill(&path, color);
+            } else {
+                // Bitmap glyphs such as emoji have no outline: paint their pixels.
+                let [r, g, b, a] = color.into_rgba8();
+                swash.with_pixels(
+                    font_sys.raw(),
+                    key,
+                    cosmic_text::Color::rgba(r, g, b, a),
+                    |x, y, c| {
+                        frame.fill_rectangle(
+                            Point::new(x as f32, y as f32) + offset,
+                            Size::new(1.0, 1.0),
+                            iced_color(c),
+                        );
+                    },
+                );
+            }
+            if attrs.metadata == 1 {
+                let y = origin.y + run.line_top + run.line_height - 1.0;
+                frame.stroke(
+                    &Path::line(
+                        Point::new(origin.x + glyph.x, y),
+                        Point::new(origin.x + glyph.x + glyph.w, y),
+                    ),
+                    Stroke::default().with_color(color).with_width(1.0),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

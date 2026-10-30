@@ -3,8 +3,8 @@
 use super::{
     DEFAULT_BOX_WIDTH, DRAG_THRESHOLD, KeyOutcome, LINE_HEIGHT_FACTOR, MIN_BOX_HEIGHT,
     MIN_BOX_WIDTH, TextDragHandle, TextFormat, TextOperation, TextSpan, TextStyle,
-    build_buffer_line, color_channel_u8, content_height, encode_align, group_spans, intern_str,
-    rotated_footprint, snap_font_size, span_attrs,
+    build_buffer_line, color_channel_u8, content_height, ct_align, draw_buffer, encode_align,
+    group_spans, intern_str, rotated_footprint, snap_font_size, span_attrs,
 };
 use crate::{ToolOperation, annotate::tool::text::TEXT_INSET};
 use cosmic::{
@@ -16,7 +16,6 @@ use cosmic::{
             text::{LineHeight, Shaping},
         },
         alignment::{Horizontal, Vertical},
-        core::text::Alignment,
         font,
         keyboard::{Key, Modifiers, key::Named},
         mouse,
@@ -345,10 +344,11 @@ impl TextPreview {
     pub fn init_editor_with_text(&mut self, text: &str) {
         self.init_editor();
         let attrs = self.current_attrs();
+        let align = ct_align(self.alignment);
         if let Some(editor) = &mut self.editor {
             let mut font_sys = font_system().write().expect("Write font system");
             editor.with_buffer_mut(|buf| {
-                buf.set_text(text, &attrs, cosmic_text::Shaping::Advanced, None);
+                buf.set_text(text, &attrs, cosmic_text::Shaping::Advanced, Some(align));
             });
             editor.shape_as_needed(font_sys.raw(), false);
             drop(font_sys);
@@ -677,15 +677,11 @@ impl TextPreview {
         self.alignment = align;
         if let Some(editor) = &mut self.editor {
             let cursor = editor.cursor();
-            let ct_align = match align {
-                Horizontal::Left => cosmic_text::Align::Left,
-                Horizontal::Center => cosmic_text::Align::Center,
-                Horizontal::Right => cosmic_text::Align::Right,
-            };
+            let line_align = ct_align(align);
             let mut font_sys = font_system().write().expect("Write font system");
             editor.with_buffer_mut(|buf| {
                 if let Some(line) = buf.lines.get_mut(cursor.line) {
-                    line.set_align(Some(ct_align));
+                    line.set_align(Some(line_align));
                 }
                 buf.shape_until_scroll(font_sys.raw(), false);
             });
@@ -894,122 +890,6 @@ impl TextPreview {
         }
     }
 
-    fn draw_glyphs(
-        &self,
-        frame: &mut Frame<Renderer>,
-        editor: &cosmic_text::Editor<'static>,
-        origin: Point,
-    ) {
-        editor.with_buffer(|buffer| {
-            for run in buffer.layout_runs() {
-                if run.glyphs.is_empty() {
-                    continue;
-                }
-
-                // Group adjacent glyphs that share attrs into a single text draw.
-                let line = &buffer.lines[run.line_i];
-                let attrs_list = line.attrs_list();
-                let mut span_start = 0usize;
-
-                while span_start < run.glyphs.len() {
-                    let first = &run.glyphs[span_start];
-                    let span_attrs = attrs_list.get_span(first.start);
-                    let mut span_end = span_start + 1;
-
-                    while span_end < run.glyphs.len() {
-                        let g = &run.glyphs[span_end];
-                        if attrs_list.get_span(g.start) != span_attrs {
-                            break;
-                        }
-                        span_end += 1;
-                    }
-
-                    let last = &run.glyphs[span_end - 1];
-                    let span_text = &run.text[first.start..last.end];
-                    let bold = span_attrs.weight >= cosmic_text::Weight::BOLD;
-                    let italic = span_attrs.style == cosmic_text::Style::Italic;
-                    let underline = span_attrs.metadata == 1;
-                    let span_color = span_attrs.color_opt.map_or(self.color, |c| {
-                        Color::from_rgba(
-                            f32::from(c.r()) / 255.0,
-                            f32::from(c.g()) / 255.0,
-                            f32::from(c.b()) / 255.0,
-                            f32::from(c.a()) / 255.0,
-                        )
-                    });
-                    let span_font_size = span_attrs.metrics_opt.map_or(self.font_size, |m| {
-                        let metrics: cosmic_text::Metrics = m.into();
-                        metrics.font_size
-                    });
-                    let span_family: &'static str = match span_attrs.family {
-                        cosmic_text::Family::Name(n) if n != self.font_family => intern_str(n),
-                        _ => self.font_family,
-                    };
-                    let theme = cosmic::theme::active();
-                    let space_xxxs = theme.cosmic().space_xxxs() as f32;
-                    let text = canvas::Text {
-                        content: span_text.to_string(),
-                        position: Point::new(
-                            match self.alignment {
-                                Horizontal::Left => origin.x,
-                                Horizontal::Center => {
-                                    self.bounding_box.x
-                                        + self.bounding_box.width / 2.
-                                        + (TEXT_INSET + space_xxxs) / 2.
-                                }
-                                Horizontal::Right => {
-                                    self.bounding_box.x + self.bounding_box.width
-                                        - (TEXT_INSET + space_xxxs)
-                                }
-                            },
-                            run.line_top + origin.y,
-                        ),
-                        color: span_color,
-                        size: span_font_size.into(),
-                        font: Font {
-                            family: font::Family::Name(span_family),
-                            weight: if bold {
-                                font::Weight::Bold
-                            } else {
-                                font::Weight::Normal
-                            },
-                            style: if italic {
-                                font::Style::Italic
-                            } else {
-                                font::Style::Normal
-                            },
-                            stretch: font::Stretch::Normal,
-                        },
-                        max_width: f32::INFINITY,
-                        line_height: LineHeight::Relative(LINE_HEIGHT_FACTOR),
-                        align_x: match self.alignment {
-                            Horizontal::Left => Alignment::Left,
-                            Horizontal::Center => Alignment::Center,
-                            Horizontal::Right => Alignment::Right,
-                        },
-                        align_y: Vertical::Top,
-                        shaping: Shaping::Advanced,
-                    };
-                    frame.fill_text(text);
-
-                    if underline {
-                        let uy = span_font_size.mul_add(LINE_HEIGHT_FACTOR, run.line_top)
-                            + origin.y
-                            - 1.0;
-                        let ux = first.x + origin.x;
-                        let uw = last.x + last.w - first.x;
-                        frame.stroke(
-                            &Path::line(Point::new(ux, uy), Point::new(ux + uw, uy)),
-                            Stroke::default().with_color(span_color).with_width(1.0),
-                        );
-                    }
-
-                    span_start = span_end;
-                }
-            }
-        });
-    }
-
     // reason: cursor pixel coordinates from cosmic-text are far below f32's exact-integer range.
     #[allow(clippy::cast_precision_loss)]
     fn draw_cursor(
@@ -1142,7 +1022,7 @@ impl ToolOperation for TextPreview {
                     });
                 }
 
-                self.draw_glyphs(frame, editor, origin);
+                editor.with_buffer(|buffer| draw_buffer(frame, buffer, origin, self.color));
                 self.draw_cursor(frame, editor, origin, scale);
             }
         }
