@@ -190,6 +190,7 @@ pub struct TextFormat {
     pub italic: bool,
     pub underline: bool,
     pub alignment: Horizontal,
+    pub backdrop: TextBackdrop,
 }
 
 impl Default for TextFormat {
@@ -201,7 +202,42 @@ impl Default for TextFormat {
             italic: false,
             underline: false,
             alignment: Horizontal::Left,
+            backdrop: TextBackdrop::default(),
         }
+    }
+}
+
+/// A rounded fill behind a label
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextBackdrop {
+    pub enabled: bool,
+    /// Its alpha is ignored, `opacity` is the alpha.
+    pub color: Color,
+    pub opacity: f32,
+    pub radius: f32,
+}
+
+impl Default for TextBackdrop {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color: Color::BLACK,
+            opacity: 0.7,
+            radius: 8.0,
+        }
+    }
+}
+
+impl TextBackdrop {
+    #[must_use]
+    pub const fn fill(self) -> Option<Color> {
+        if !self.enabled {
+            return None;
+        }
+        Some(Color {
+            a: self.opacity,
+            ..self.color
+        })
     }
 }
 

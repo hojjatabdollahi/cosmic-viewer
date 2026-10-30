@@ -15,7 +15,8 @@ pub use tool::{
     redact::RedactOperation,
     shapes::{ShapeKind, ShapeOperation, ShapePreview},
     text::{
-        KeyOutcome, TextDragHandle, TextFormat, TextOperation, TextPreview, TextStyle,
+        KeyOutcome, TextBackdrop, TextDragHandle, TextFormat, TextOperation, TextPreview,
+        TextStyle,
         font_families,
     },
 };

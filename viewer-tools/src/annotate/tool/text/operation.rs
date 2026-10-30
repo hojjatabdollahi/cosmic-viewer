@@ -3,7 +3,7 @@
 use crate::{
     ToolOperation,
     annotate::tool::text::{
-        BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextSpan, build_buffer_line,
+        BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextBackdrop, TextSpan, build_buffer_line,
         color_channel_u8, draw_buffer, group_spans,
         preview::{TextEditState, TextPreview},
         rotated_footprint, span_attrs,
@@ -18,7 +18,7 @@ use cosmic::{
         alignment::Horizontal,
         widget::canvas::Frame,
     },
-    widget::canvas::Stroke,
+    widget::canvas::{Path, Stroke},
 };
 use image::{DynamicImage, Rgba, RgbaImage, imageops};
 use std::any::Any;
@@ -38,6 +38,7 @@ pub struct TextOperation {
     /// (see `reading_size`) and rotated by this many quarter-turns at render/save time.
     pub rotation_steps: u8,
     pub placeholder: String,
+    pub backdrop: TextBackdrop,
 }
 
 impl TextOperation {
@@ -87,6 +88,7 @@ impl TextOperation {
         // live by the preview. The footprint->reading conversion is the same swap as reading->footprint.
         preview.bounding_box = rotated_footprint(self.bounding_box, self.rotation_steps);
         preview.rotation_steps = self.rotation_steps;
+        preview.backdrop = self.backdrop;
         preview.state = TextEditState::Editing;
 
         if let Some(last) = self.spans.last() {
@@ -140,7 +142,6 @@ impl TextOperation {
         buffer.shape_until_scroll(font_sys.raw(), false);
         buffer
     }
-
 }
 
 impl ToolOperation for TextOperation {
@@ -164,6 +165,7 @@ impl ToolOperation for TextOperation {
         self.bounding_box.width *= factor;
         self.bounding_box.height *= factor;
         self.font_size *= factor;
+        self.backdrop.radius *= factor;
         for span in &mut self.spans {
             if let Some(size) = span.font_size.as_mut() {
                 *size *= factor;
@@ -195,6 +197,20 @@ impl ToolOperation for TextOperation {
             frame.translate(Vector::new(center.x, center.y));
             frame.rotate(Radians(f32::from(steps) * FRAC_PI_2));
             frame.translate(Vector::new(-center.x, -center.y));
+        }
+
+        if let Some(fill) = self.backdrop.fill() {
+            frame.fill(
+                &Path::rounded_rectangle(
+                    Point::new(
+                        center.x - reading.width / 2.0,
+                        center.y - reading.height / 2.0,
+                    ),
+                    reading,
+                    self.backdrop.radius.into(),
+                ),
+                fill,
+            );
         }
 
         if selected {
@@ -266,6 +282,9 @@ impl ToolOperation for TextOperation {
         let layer_h = (reading.height.ceil() as u32).max(1);
         let mut layer = RgbaImage::new(layer_w, layer_h);
         let layer_bounds = (layer_w as i32, layer_h as i32);
+        if let Some(fill) = self.backdrop.fill() {
+            fill_rounded_rect(&mut layer, self.backdrop.radius, fill);
+        }
 
         let fallback_color = cosmic_text::Color::rgba(
             color_channel_u8(self.color.r),
@@ -454,6 +473,30 @@ fn draw_run_underlines(
         }
 
         start = end;
+    }
+}
+
+fn rounded_rect_coverage(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let corner = radius.min(w / 2.0).min(h / 2.0);
+    let dx = (x + 0.5 - w / 2.0).abs() - (w / 2.0 - corner);
+    let dy = (y + 0.5 - h / 2.0).abs() - (h / 2.0 - corner);
+    let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - corner;
+    (0.5 - outside).clamp(0.0, 1.0)
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn fill_rounded_rect(layer: &mut RgbaImage, radius: f32, color: Color) {
+    let (w, h) = (layer.width() as f32, layer.height() as f32);
+    let (cr, cg, cb) = (
+        color_channel_u8(color.r),
+        color_channel_u8(color.g),
+        color_channel_u8(color.b),
+    );
+    for (x, y, pixel) in layer.enumerate_pixels_mut() {
+        let coverage = rounded_rect_coverage(x as f32, y as f32, w, h, radius);
+        if coverage > 0.0 {
+            *pixel = blend_over(*pixel, cr, cg, cb, color.a * coverage);
+        }
     }
 }
 

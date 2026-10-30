@@ -6,7 +6,10 @@ use super::{
     build_buffer_line, color_channel_u8, content_height, ct_align, draw_buffer, encode_align,
     group_spans, intern_str, rotated_footprint, snap_font_size, span_attrs,
 };
-use crate::{ToolOperation, annotate::tool::text::TEXT_INSET};
+use crate::{
+    ToolOperation,
+    annotate::tool::text::{TEXT_INSET, TextBackdrop},
+};
 use cosmic::{
     Renderer,
     iced::{
@@ -47,6 +50,7 @@ pub struct TextPreview {
     pub italic: bool,
     pub underline: bool,
     pub alignment: Horizontal,
+    pub backdrop: TextBackdrop,
     pub state: TextEditState,
 
     pub bounding_box: Rectangle,
@@ -85,6 +89,7 @@ impl TextPreview {
             italic,
             underline,
             alignment,
+            backdrop: TextBackdrop::default(),
             placeholder,
             state: TextEditState::Placing,
             bounding_box: Rectangle::new(Point::ORIGIN, Size::ZERO),
@@ -104,7 +109,7 @@ impl TextPreview {
 
     #[must_use]
     pub fn with_format(color: Color, format: &TextFormat, placeholder: String) -> Self {
-        Self::new(
+        let mut preview = Self::new(
             color,
             format.font_size,
             format.font_family,
@@ -113,7 +118,9 @@ impl TextPreview {
             format.underline,
             format.alignment,
             placeholder,
-        )
+        );
+        preview.backdrop = format.backdrop;
+        preview
     }
 
     /// The styling at the caret, as the format controls should show it.
@@ -126,6 +133,7 @@ impl TextPreview {
             italic: self.italic,
             underline: self.underline,
             alignment: self.alignment,
+            backdrop: self.backdrop,
         }
     }
 
@@ -968,6 +976,19 @@ impl ToolOperation for TextPreview {
             frame.translate(Vector::new(-center.x, -center.y));
         }
 
+        if self.bounding_box.width >= 1.0
+            && let Some(fill) = self.backdrop.fill()
+        {
+            frame.fill(
+                &Path::rounded_rectangle(
+                    self.bounding_box.position(),
+                    self.bounding_box.size(),
+                    self.backdrop.radius.into(),
+                ),
+                fill,
+            );
+        }
+
         let show_frame = self.custom_dragged || !self.is_empty();
         if matches!(self.state, TextEditState::Editing | TextEditState::Resizing) && show_frame {
             self.draw_bounding_box(frame, scale);
@@ -1122,6 +1143,7 @@ impl ToolOperation for TextPreview {
             font_family: self.font_family,
             alignment: self.alignment,
             bounding_box: rotated_footprint(self.bounding_box, self.rotation_steps),
+            backdrop: self.backdrop,
             rotation_steps: self.rotation_steps,
             placeholder: self.placeholder.clone(),
         }))
