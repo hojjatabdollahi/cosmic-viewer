@@ -12,6 +12,7 @@ license.workspace = true
 
 [dependencies]
 libcosmic.workspace = true
+viewer-tools = { path = "../viewer-tools", features = ["serde"] }
 
 serde.workspace = true
 
