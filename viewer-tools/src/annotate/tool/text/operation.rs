@@ -4,7 +4,7 @@ use crate::{
     ToolOperation,
     annotate::tool::text::{
         BORDER_WIDTH, LINE_HEIGHT_FACTOR, TEXT_INSET, TextSpan, build_buffer_line,
-        color_channel_u8, group_spans, intern_str,
+        color_channel_u8, draw_buffer, group_spans,
         preview::{TextEditState, TextPreview},
         rotated_footprint, span_attrs,
     },
@@ -13,15 +13,10 @@ use crate::{
 use cosmic::{
     Renderer,
     iced::{
-        Color, Font, Point, Radians, Rectangle, Size, Vector,
-        advanced::{
-            graphics::text::{cosmic_text, font_system},
-            text::{LineHeight, Shaping},
-        },
-        alignment::{Horizontal, Vertical},
-        core::text::Alignment,
-        font,
-        widget::canvas::{self, Frame},
+        Color, Point, Radians, Rectangle, Size, Vector,
+        advanced::graphics::text::{cosmic_text, font_system},
+        alignment::Horizontal,
+        widget::canvas::Frame,
     },
     widget::canvas::Stroke,
 };
@@ -43,21 +38,6 @@ pub struct TextOperation {
     /// (see `reading_size`) and rotated by this many quarter-turns at render/save time.
     pub rotation_steps: u8,
     pub placeholder: String,
-}
-
-/// A run of identically-styled glyphs, laid out for canvas rendering.
-struct SpanRun {
-    content: String,
-    x: f32,
-    x_end: f32,
-    line_top: f32,
-    line_h: f32,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    color: Color,
-    font_size: f32,
-    family: &'static str,
 }
 
 impl TextOperation {
@@ -161,62 +141,6 @@ impl TextOperation {
         buffer
     }
 
-    /// Lay the text out and collect runs of identically-styled glyphs for rendering.
-    fn layout_runs(&self) -> Vec<SpanRun> {
-        let buffer = self.build_buffer();
-        let mut runs = Vec::new();
-        for run in buffer.layout_runs() {
-            if run.glyphs.is_empty() {
-                continue;
-            }
-            let line = &buffer.lines[run.line_i];
-            let attrs_list = line.attrs_list();
-            let mut start = 0;
-            while start < run.glyphs.len() {
-                let first = &run.glyphs[start];
-                let attrs = attrs_list.get_span(first.start);
-                let mut end = start + 1;
-                while end < run.glyphs.len() {
-                    if attrs_list.get_span(run.glyphs[end].start) != attrs {
-                        break;
-                    }
-                    end += 1;
-                }
-                let last = &run.glyphs[end - 1];
-                let color = attrs.color_opt.map_or(self.color, |c| {
-                    Color::from_rgba(
-                        f32::from(c.r()) / 255.0,
-                        f32::from(c.g()) / 255.0,
-                        f32::from(c.b()) / 255.0,
-                        f32::from(c.a()) / 255.0,
-                    )
-                });
-                let font_size = attrs.metrics_opt.map_or(self.font_size, |m| {
-                    let metrics: cosmic_text::Metrics = m.into();
-                    metrics.font_size
-                });
-                let family: &'static str = match attrs.family {
-                    cosmic_text::Family::Name(n) if n != self.font_family => intern_str(n),
-                    _ => self.font_family,
-                };
-                runs.push(SpanRun {
-                    content: run.text[first.start..last.end].to_string(),
-                    x: first.x,
-                    x_end: last.x + last.w,
-                    line_top: run.line_top,
-                    line_h: run.line_height,
-                    bold: attrs.weight >= cosmic_text::Weight::BOLD,
-                    italic: attrs.style == cosmic_text::Style::Italic,
-                    underline: attrs.metadata == 1,
-                    color,
-                    font_size,
-                    family,
-                });
-                start = end;
-            }
-        }
-        runs
-    }
 }
 
 impl ToolOperation for TextOperation {
@@ -252,7 +176,7 @@ impl ToolOperation for TextOperation {
             return;
         }
 
-        let runs = self.layout_runs();
+        let buffer = self.build_buffer();
         let reading = self.reading_size();
         let center = self.bounding_box.center();
         // The text is laid out in its reading orientation, centered on the footprint, then the
@@ -284,64 +208,7 @@ impl ToolOperation for TextOperation {
             );
         }
 
-        for run in &runs {
-            let text = canvas::Text {
-                content: run.content.clone(),
-                position: Point::new(
-                    match self.alignment {
-                        Horizontal::Left => origin.x,
-                        Horizontal::Center => {
-                            self.bounding_box.x
-                                + self.bounding_box.width / 2.
-                                + (TEXT_INSET + space_xxxs) / 2.
-                        }
-                        Horizontal::Right => {
-                            self.bounding_box.x + self.bounding_box.width
-                                - (TEXT_INSET + space_xxxs)
-                        }
-                    },
-                    origin.y + run.line_top,
-                ),
-                color: run.color,
-                size: run.font_size.into(),
-                font: Font {
-                    family: font::Family::Name(run.family),
-                    weight: if run.bold {
-                        font::Weight::Bold
-                    } else {
-                        font::Weight::Normal
-                    },
-                    style: if run.italic {
-                        font::Style::Italic
-                    } else {
-                        font::Style::Normal
-                    },
-                    stretch: font::Stretch::Normal,
-                },
-                max_width: f32::INFINITY,
-                line_height: LineHeight::Relative(LINE_HEIGHT_FACTOR),
-                align_x: match self.alignment {
-                    Horizontal::Left => Alignment::Left,
-                    Horizontal::Center => Alignment::Center,
-                    Horizontal::Right => Alignment::Right,
-                },
-                align_y: Vertical::Top,
-                shaping: Shaping::Advanced,
-            };
-            frame.fill_text(text);
-
-            if run.underline {
-                let uy = run.line_top + run.line_h + origin.y - 1.0;
-                let ux = run.x + origin.x;
-                let uw = run.x_end - run.x;
-                frame.stroke(
-                    &canvas::Path::line(Point::new(ux, uy), Point::new(ux + uw, uy)),
-                    canvas::Stroke::default()
-                        .with_color(run.color)
-                        .with_width(1.0),
-                );
-            }
-        }
+        draw_buffer(frame, &buffer, origin, self.color);
 
         if steps != 0 {
             frame.pop_transform();
