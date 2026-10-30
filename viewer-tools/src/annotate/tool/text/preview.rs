@@ -39,8 +39,9 @@ pub enum TextEditState {
     Resizing,
 }
 
-// reason: bold/italic/underline are independent rich-text attributes and the two
-// interaction flags track orthogonal drag state; they are not a single enum state.
+/// How far the dashed box and its corner handles sit outside the text box.
+const BOX_PAD: f32 = 4.0;
+
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct TextPreview {
@@ -336,10 +337,8 @@ impl TextPreview {
     fn init_editor(&mut self) {
         let metrics =
             cosmic_text::Metrics::new(self.font_size, self.font_size * LINE_HEIGHT_FACTOR);
-        let mut buffer = {
-            let mut font_sys = font_system().write().expect("Write font system");
-            cosmic_text::Buffer::new(font_sys.raw(), metrics)
-        };
+        let mut font_sys = font_system().write().expect("Write font system");
+        let mut buffer = cosmic_text::Buffer::new(font_sys.raw(), metrics);
 
         let theme = cosmic::theme::active();
         let space_xxxs = 2. * theme.cosmic().space_xxxs() as f32;
@@ -348,12 +347,12 @@ impl TextPreview {
             None,
         );
         buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph);
-        // The empty first line takes the format's alignment; lines made by
-        // Enter inherit it from the line they split from.
         let align = ct_align(self.alignment);
         for line in &mut buffer.lines {
             line.set_align(Some(align));
         }
+        buffer.shape_until_scroll(font_sys.raw(), false);
+        drop(font_sys);
         self.editor = Some(cosmic_text::Editor::new(buffer));
     }
 
@@ -728,17 +727,18 @@ impl TextPreview {
 
         let edge = 6.0;
 
-        // Corners
-        if near(point, Point::new(r.x, r.y), edge) {
+        let (x0, y0) = (r.x - BOX_PAD, r.y - BOX_PAD);
+        let (x1, y1) = (r.x + r.width + BOX_PAD, r.y + r.height + BOX_PAD);
+        if near(point, Point::new(x0, y0), edge) {
             return TextDragHandle::TopLeft;
         }
-        if near(point, Point::new(r.x + r.width, r.y), edge) {
+        if near(point, Point::new(x1, y0), edge) {
             return TextDragHandle::TopRight;
         }
-        if near(point, Point::new(r.x, r.y + r.height), edge) {
+        if near(point, Point::new(x0, y1), edge) {
             return TextDragHandle::BottomLeft;
         }
-        if near(point, Point::new(r.x + r.width, r.y + r.height), edge) {
+        if near(point, Point::new(x1, y1), edge) {
             return TextDragHandle::BottomRight;
         }
 
@@ -867,7 +867,7 @@ impl TextPreview {
 
     /// Bounding box is a two-tone dashed box just outside the text
     fn draw_bounding_box(&self, frame: &mut Frame<Renderer>, _scale: f32) {
-        const PAD: f32 = 4.0;
+        const PAD: f32 = BOX_PAD;
         const DASH: [f32; 2] = [4.0, 4.0];
         const BORDER: f32 = 1.5;
         const HANDLE_R: f32 = 6.0;
@@ -896,7 +896,10 @@ impl TextPreview {
                     .with_width(BORDER)
             },
         );
-        for corner in [r.position(), Point::new(r.x + r.width, r.y + r.height)] {
+        for corner in [
+            Point::new(r.x - PAD, r.y - PAD),
+            Point::new(r.x + r.width + PAD, r.y + r.height + PAD),
+        ] {
             let dot = Path::circle(corner, HANDLE_R);
             frame.fill(&dot, accent);
             frame.stroke(
