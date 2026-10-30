@@ -219,7 +219,28 @@ impl ToolOperation for ShapeOperation {
     }
 
     fn bounds(&self) -> Option<Rectangle> {
-        Some(Self::bounds(self))
+        let mut b = Self::bounds(self);
+        if self.kind.is_filled() {
+            return Some(b);
+        }
+        if self.kind == ShapeKind::Arrow {
+            let (mut x0, mut y0) = (b.x, b.y);
+            let (mut x1, mut y1) = (b.x + b.width, b.y + b.height);
+            for (p, q) in super::arrow_segments(self.start, self.end, self.width) {
+                for v in [p, q] {
+                    x0 = x0.min(v.x);
+                    y0 = y0.min(v.y);
+                    x1 = x1.max(v.x);
+                    y1 = y1.max(v.y);
+                }
+            }
+            b = Rectangle::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0));
+        }
+        let pad = self.width / 2.0;
+        Some(Rectangle::new(
+            Point::new(b.x - pad, b.y - pad),
+            Size::new(pad.mul_add(2.0, b.width), pad.mul_add(2.0, b.height)),
+        ))
     }
 
     fn set_color(&mut self, color: Color) {
