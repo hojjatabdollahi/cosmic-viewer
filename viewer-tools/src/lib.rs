@@ -59,6 +59,19 @@ impl SampleSource<'_> {
         if self.below.is_empty() {
             return (Cow::Borrowed(self.image), Point::ORIGIN);
         }
+        // Operations below sample the crop itself (a loupe reads its source
+        // circle from it), so widen it to every intersecting one's full extent.
+        let area = self
+            .below
+            .iter()
+            .filter_map(|op| op.bounds())
+            .map(|b| {
+                let p0 = self.to_pixels(b.position());
+                let p1 = self.to_pixels(Point::new(b.x + b.width, b.y + b.height));
+                Rectangle::new(p0, Size::new(p1.x - p0.x, p1.y - p0.y))
+            })
+            .filter(|b| b.intersects(&area))
+            .fold(area, |acc, b| acc.union(&b));
         let (w, h) = self.image.dimensions();
         let x0 = area.x.floor().clamp(0.0, w as f32) as u32;
         let y0 = area.y.floor().clamp(0.0, h as f32) as u32;
