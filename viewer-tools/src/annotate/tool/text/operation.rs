@@ -301,7 +301,9 @@ impl ToolOperation for TextOperation {
                         let py = (gy as i32) + off_y;
 
                         if px >= 0 && px < layer_bounds.0 && py >= 0 && py < layer_bounds.1 {
-                            let alpha = f32::from(color.a()) / 255.0;
+                            // cosmic-text hands back the coverage alone and drops the color's alpha
+                            let alpha =
+                                f32::from(color.a()) / 255.0 * f32::from(glyph_color.a()) / 255.0;
                             if alpha > 0.0 {
                                 let dst = *layer.get_pixel(px as u32, py as u32);
                                 layer.put_pixel(
